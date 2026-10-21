@@ -1,10 +1,29 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState, useRef } from "react";
+import {
+  FormEvent,
+  useCallback,
+  useEffect,
+  useState,
+  useRef,
+  useDeferredValue,
+} from "react";
 import Link from "next/link";
-import { Search, ExternalLink, CircleAlert, Inbox, Loader2, RefreshCw } from "lucide-react";
+import {
+  Search,
+  ExternalLink,
+  CircleAlert,
+  Inbox,
+  Loader2,
+  RefreshCw,
+  Bookmark,
+  BookmarkCheck,
+  X,
+  Clock,
+  LayoutGrid,
+  List,
+} from "lucide-react";
 
-import { BookmarkButton } from "@/components/bookmark-button";
 import {
   PreferenceArticle,
   preferenceKeys,
@@ -12,6 +31,7 @@ import {
   writePreference,
 } from "@/lib/preferences";
 
+// ─── Types ───────────────────────────────────────────────────────────────────
 
 type Article = {
   id: string;
@@ -28,6 +48,9 @@ type Article = {
   categories: string[];
 };
 
+// Subset used by card components — excludes API-only fields like sourceSlug
+type CardArticle = Omit<Article, "sourceSlug">;
+
 type ArticlesResponse = {
   articles: Article[];
   page: number;
@@ -35,59 +58,416 @@ type ArticlesResponse = {
   hasMore: boolean;
 };
 
-function formatPublishedAt(value: string) {
-  return new Intl.DateTimeFormat("en-IN", {
-    day: "2-digit",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(value));
+type Category = {
+  id: string;
+  name: string;
+  slug: string;
+  articleCount: number;
+};
+
+type ViewMode = "grid" | "list";
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+function timeAgo(value: string) {
+  const seconds = Math.floor((Date.now() - new Date(value).getTime()) / 1000);
+  if (seconds < 60) return "just now";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d ago`;
+  return new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short" }).format(
+    new Date(value)
+  );
 }
 
-function LoadingCards() {
-  return (
-    <div role="status" className="space-y-4" aria-label="Loading articles" aria-busy="true">
-      {[1, 2, 3].map((item) => (
-        <div
-          key={item}
-          className="animate-pulse border border-[var(--line)] bg-[var(--panel)] p-5"
-        >
-          <div className="grid gap-5 sm:grid-cols-[150px_1fr]">
-            <div className="min-h-32 bg-[var(--panel-raised)]" />
-            <div>
-              <div className="h-3 w-1/3 bg-[var(--panel-raised)]" />
-              <div className="mt-5 h-6 w-4/5 bg-[var(--panel-raised)]" />
-              <div className="mt-4 h-4 w-full bg-[var(--panel-raised)]" />
-            </div>
-          </div>
+// ─── Skeleton ─────────────────────────────────────────────────────────────────
+
+function SkeletonCard({ view }: { view: ViewMode }) {
+  if (view === "list") {
+    return (
+      <div className="animate-pulse flex gap-4 border border-[var(--line)] bg-[var(--panel)] p-4">
+        <div className="w-24 h-16 shrink-0 bg-[var(--panel-raised)]" />
+        <div className="flex-1 space-y-2">
+          <div className="h-2.5 w-1/4 bg-[var(--panel-raised)]" />
+          <div className="h-4 w-3/4 bg-[var(--panel-raised)]" />
+          <div className="h-3 w-full bg-[var(--panel-raised)]" />
         </div>
+      </div>
+    );
+  }
+  return (
+    <div className="animate-pulse border border-[var(--line)] bg-[var(--panel)] overflow-hidden">
+      <div className="aspect-video bg-[var(--panel-raised)]" />
+      <div className="p-4 space-y-2">
+        <div className="h-2.5 w-1/3 bg-[var(--panel-raised)]" />
+        <div className="h-4 w-full bg-[var(--panel-raised)]" />
+        <div className="h-4 w-4/5 bg-[var(--panel-raised)]" />
+        <div className="h-3 w-full bg-[var(--panel-raised)]" />
+        <div className="h-3 w-2/3 bg-[var(--panel-raised)]" />
+      </div>
+    </div>
+  );
+}
+
+function LoadingSkeletons({ view }: { view: ViewMode }) {
+  return (
+    <div
+      role="status"
+      aria-label="Loading articles"
+      aria-busy="true"
+      className={
+        view === "grid"
+          ? "grid gap-4 sm:grid-cols-2"
+          : "space-y-3"
+      }
+    >
+      {[1, 2, 3, 4, 5, 6].map((i) => (
+        <SkeletonCard key={i} view={view} />
       ))}
     </div>
   );
 }
 
+// ─── Fallback Image ──────────────────────────────────────────────────────────
+
+function ArticleThumbnail({
+  imageUrl,
+  title,
+  className = "",
+}: {
+  imageUrl: string | null;
+  title: string;
+  className?: string;
+}) {
+  const [imgError, setImgError] = useState(false);
+  const showImage = imageUrl && !imgError;
+
+  return (
+    <div
+      className={`relative overflow-hidden bg-gradient-to-br from-[#0a1828] via-[#061520] to-[#050e1a] ${className}`}
+    >
+      {showImage ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={imageUrl}
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 w-full h-full object-cover opacity-80"
+          onError={() => setImgError(true)}
+        />
+      ) : (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 p-2">
+          <span className="text-[var(--cyan)]/20 font-mono text-2xl font-bold select-none">
+            BB
+          </span>
+          <span className="text-[var(--muted)] font-mono text-[9px] uppercase tracking-widest text-center line-clamp-2 px-2">
+            {title.slice(0, 40)}
+          </span>
+        </div>
+      )}
+      {/* Subtle overlay for text readability on images */}
+      {showImage && (
+        <div className="absolute inset-0 bg-gradient-to-t from-[var(--background)]/60 to-transparent" />
+      )}
+    </div>
+  );
+}
+
+// ─── Bookmark Button ──────────────────────────────────────────────────────────
+
+function InlineBookmark({ article }: { article: PreferenceArticle }) {
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    const sync = () =>
+      setSaved(
+        readPreference<PreferenceArticle[]>(preferenceKeys.bookmarks, []).some(
+          (item) => item.id === article.id
+        )
+      );
+    sync();
+    window.addEventListener("signal-preferences-changed", sync);
+    return () => window.removeEventListener("signal-preferences-changed", sync);
+  }, [article.id]);
+
+  function toggle(e: React.MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    const bookmarks = readPreference<PreferenceArticle[]>(
+      preferenceKeys.bookmarks,
+      []
+    );
+    const next = saved
+      ? bookmarks.filter((item) => item.id !== article.id)
+      : [...bookmarks.filter((item) => item.id !== article.id), article];
+    writePreference(preferenceKeys.bookmarks, next);
+    setSaved(!saved);
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={toggle}
+      aria-pressed={saved}
+      aria-label={saved ? "Remove bookmark" : "Bookmark article"}
+      title={saved ? "Remove bookmark" : "Bookmark"}
+      className="focus-ring p-1.5 text-[var(--muted)] hover:text-[var(--cyan)] transition-colors"
+    >
+      {saved ? (
+        <BookmarkCheck className="w-4 h-4 text-[var(--cyan)]" />
+      ) : (
+        <Bookmark className="w-4 h-4" />
+      )}
+    </button>
+  );
+}
+
+// ─── Grid Card ───────────────────────────────────────────────────────────────
+
+function GridCard({
+  article,
+  isRead,
+  onRead,
+}: {
+  article: CardArticle;
+  isRead: boolean;
+  onRead: (id: string) => void;
+}) {
+  const hasSummary =
+    article.summary && !article.summary.startsWith("Read the original source");
+  const blurb = hasSummary ? article.summary : article.description;
+
+  return (
+    <article
+      className={`group flex flex-col border bg-[var(--panel)] overflow-hidden transition-all duration-200 hover:border-[var(--cyan)]/40 hover:shadow-[0_4px_20px_rgba(0,240,255,0.08)] ${
+        isRead
+          ? "border-[var(--line)]/50 opacity-70"
+          : "border-[var(--line)]"
+      }`}
+    >
+      {/* Thumbnail — 16:9 */}
+      <Link
+        href={`/articles/${article.slug}`}
+        onClick={() => onRead(article.id)}
+        tabIndex={-1}
+        aria-hidden="true"
+      >
+        <ArticleThumbnail
+          imageUrl={article.imageUrl}
+          title={article.title}
+          className="aspect-video w-full"
+        />
+      </Link>
+
+      {/* Body */}
+      <div className="flex flex-col flex-1 p-4 gap-3">
+        {/* Meta row */}
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[9px] uppercase tracking-[0.14em]">
+          {article.categories[0] && (
+            <span className="border border-[var(--cyan)]/30 bg-[var(--cyan)]/5 text-[var(--cyan)] px-1.5 py-0.5">
+              {article.categories[0]}
+            </span>
+          )}
+          <span className="text-[var(--muted)]">{article.sourceName}</span>
+          <span className="text-[var(--muted)] ml-auto">{timeAgo(article.publishedAt)}</span>
+        </div>
+
+        {/* Headline */}
+        <h2 className="text-sm font-semibold leading-snug text-[var(--foreground)] line-clamp-3 group-hover:text-[var(--cyan)] transition-colors">
+          <Link
+            href={`/articles/${article.slug}`}
+            onClick={() => onRead(article.id)}
+            className="focus-ring"
+          >
+            {article.title}
+          </Link>
+        </h2>
+
+        {/* Summary / description */}
+        {blurb && (
+          <p className="text-xs leading-relaxed text-[var(--muted)] line-clamp-3 flex-1">
+            {hasSummary && (
+              <span className="font-mono text-[9px] uppercase tracking-widest text-[var(--cyan)]/60 mr-1">
+                AI·
+              </span>
+            )}
+            {blurb}
+          </p>
+        )}
+
+        {/* Footer */}
+        <div className="flex items-center justify-between pt-2 border-t border-[var(--line)] mt-auto">
+          <span className="font-mono text-[9px] uppercase tracking-widest text-[var(--muted)]">
+            {article.readTimeMinutes ? `${article.readTimeMinutes} min` : "—"}
+          </span>
+          <div className="flex items-center gap-1">
+            <InlineBookmark article={article} />
+            <a
+              href={article.url}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Open original source"
+              title="Original source"
+              className="focus-ring p-1.5 text-[var(--muted)] hover:text-[var(--cyan)] transition-colors"
+              onClick={() => onRead(article.id)}
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+// ─── List Card ───────────────────────────────────────────────────────────────
+
+function ListCard({
+  article,
+  isRead,
+  onRead,
+}: {
+  article: CardArticle;
+  isRead: boolean;
+  onRead: (id: string) => void;
+}) {
+  const hasSummary =
+    article.summary && !article.summary.startsWith("Read the original source");
+  const blurb = hasSummary ? article.summary : article.description;
+
+  return (
+    <article
+      className={`group flex gap-3 border bg-[var(--panel)] p-3 transition-all duration-200 hover:border-[var(--cyan)]/40 hover:shadow-[0_2px_12px_rgba(0,240,255,0.06)] ${
+        isRead
+          ? "border-[var(--line)]/50 opacity-70"
+          : "border-[var(--line)]"
+      }`}
+    >
+      {/* Thumbnail */}
+      <Link
+        href={`/articles/${article.slug}`}
+        onClick={() => onRead(article.id)}
+        tabIndex={-1}
+        aria-hidden="true"
+        className="shrink-0"
+      >
+        <ArticleThumbnail
+          imageUrl={article.imageUrl}
+          title={article.title}
+          className="w-24 h-16"
+        />
+      </Link>
+
+      {/* Content */}
+      <div className="flex flex-col flex-1 min-w-0 gap-1">
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[9px] uppercase tracking-[0.14em]">
+          {article.categories[0] && (
+            <span className="border border-[var(--cyan)]/30 bg-[var(--cyan)]/5 text-[var(--cyan)] px-1.5 py-0.5">
+              {article.categories[0]}
+            </span>
+          )}
+          <span className="text-[var(--muted)]">{article.sourceName}</span>
+          <span className="text-[var(--muted)] flex items-center gap-1">
+            <Clock className="w-2.5 h-2.5 inline" />
+            {timeAgo(article.publishedAt)}
+          </span>
+        </div>
+
+        <h2 className="text-sm font-semibold leading-snug text-[var(--foreground)] line-clamp-2 group-hover:text-[var(--cyan)] transition-colors">
+          <Link
+            href={`/articles/${article.slug}`}
+            onClick={() => onRead(article.id)}
+            className="focus-ring"
+          >
+            {article.title}
+          </Link>
+        </h2>
+
+        {blurb && (
+          <p className="text-xs leading-relaxed text-[var(--muted)] line-clamp-2 hidden sm:block">
+            {hasSummary && (
+              <span className="font-mono text-[9px] uppercase tracking-widest text-[var(--cyan)]/60 mr-1">
+                AI·
+              </span>
+            )}
+            {blurb}
+          </p>
+        )}
+      </div>
+
+      {/* Actions */}
+      <div className="flex flex-col items-end justify-between shrink-0">
+        <InlineBookmark article={article} />
+        <a
+          href={article.url}
+          target="_blank"
+          rel="noreferrer"
+          aria-label="Open original source"
+          title="Original source"
+          className="focus-ring p-1.5 text-[var(--muted)] hover:text-[var(--cyan)] transition-colors"
+          onClick={() => onRead(article.id)}
+        >
+          <ExternalLink className="w-3.5 h-3.5" />
+        </a>
+      </div>
+    </article>
+  );
+}
+
+// ─── Main NewsFeed ────────────────────────────────────────────────────────────
+
 export function NewsFeed() {
+  // Articles state
   const [articles, setArticles] = useState<Article[]>([]);
-  const [query, setQuery] = useState("");
-  const [submittedQuery, setSubmittedQuery] = useState("");
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Filters & search
+  const [query, setQuery] = useState("");
+  const [submittedQuery, setSubmittedQuery] = useState("");
+  const deferredQuery = useDeferredValue(submittedQuery);
+  const [activeCategory, setActiveCategory] = useState<string>("");
+
+  // Categories
+  const [categories, setCategories] = useState<Category[]>([]);
+
+  // View state
+  const [viewMode, setViewMode] = useState<ViewMode>("grid");
+  const [savedOnly, setSavedOnly] = useState(false);
+  const [hideRead, setHideRead] = useState(false);
+
+  // Preferences
   const [readIds, setReadIds] = useState<string[]>([]);
   const [savedArticles, setSavedArticles] = useState<PreferenceArticle[]>([]);
-  const [hideRead, setHideRead] = useState(false);
-  const [savedOnly, setSavedOnly] = useState(false);
+
+  // Refresh state
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  // ── Load categories once ──────────────────────────────────────────────────
+  useEffect(() => {
+    fetch("/api/categories")
+      .then((res) => res.json())
+      .then((data: { categories: Category[] }) =>
+        setCategories(data.categories.filter((c) => c.articleCount > 0))
+      )
+      .catch(() => {});
+  }, []);
+
+  // ── Sync preferences ──────────────────────────────────────────────────────
   useEffect(() => {
     const sync = () => {
       setReadIds(readPreference<string[]>(preferenceKeys.read, []));
       setSavedArticles(
-        readPreference<PreferenceArticle[]>(preferenceKeys.bookmarks, []),
+        readPreference<PreferenceArticle[]>(preferenceKeys.bookmarks, [])
       );
       setHideRead(readPreference<boolean>(preferenceKeys.hideRead, false));
     };
@@ -96,12 +476,14 @@ export function NewsFeed() {
     return () => window.removeEventListener("signal-preferences-changed", sync);
   }, []);
 
+  // ── Toggle saved from header button ──────────────────────────────────────
   useEffect(() => {
-    const toggleSaved = () => setSavedOnly((current) => !current);
-    window.addEventListener("signal-toggle-saved", toggleSaved);
-    return () => window.removeEventListener("signal-toggle-saved", toggleSaved);
+    const toggle = () => setSavedOnly((c) => !c);
+    window.addEventListener("signal-toggle-saved", toggle);
+    return () => window.removeEventListener("signal-toggle-saved", toggle);
   }, []);
 
+  // ── Fetch articles ────────────────────────────────────────────────────────
   const loadArticles = useCallback(
     async (nextPage: number, append = false) => {
       if (abortControllerRef.current) {
@@ -113,33 +495,40 @@ export function NewsFeed() {
       if (append) setLoadingMore(true);
       else setLoading(true);
       setError(null);
-      
+
       try {
         const params = new URLSearchParams({
           page: String(nextPage),
-          limit: "10",
+          limit: "20",
         });
-        if (submittedQuery) params.set("q", submittedQuery);
-        
-        const response = await fetch(`/api/articles?${params.toString()}`, {
+        if (deferredQuery) params.set("q", deferredQuery);
+        if (activeCategory) params.set("category", activeCategory);
+
+        const res = await fetch(`/api/articles?${params}`, {
           cache: "no-store",
           signal: controller.signal,
         });
-        
-        if (!response.ok) throw new Error("The live feed could not be loaded.");
-        const data = (await response.json()) as ArticlesResponse;
-        
-        setArticles((current) =>
-          append ? [...current, ...data.articles] : data.articles,
-        );
+
+        if (!res.ok) throw new Error("The live feed could not be loaded.");
+        const data = (await res.json()) as ArticlesResponse;
+
+        // Deduplicate when appending
+        setArticles((current) => {
+          if (!append) return data.articles;
+          const existingIds = new Set(current.map((a) => a.id));
+          return [
+            ...current,
+            ...data.articles.filter((a) => !existingIds.has(a.id)),
+          ];
+        });
         setPage(data.page);
         setHasMore(data.hasMore);
-      } catch (cause: any) {
-        if (cause.name === "AbortError") return;
+      } catch (err: unknown) {
+        if (err instanceof Error && err.name === "AbortError") return;
         setError(
-          cause instanceof Error
-            ? cause.message
-            : "The live feed could not be loaded.",
+          err instanceof Error
+            ? err.message
+            : "The live feed could not be loaded."
         );
       } finally {
         if (abortControllerRef.current === controller) {
@@ -148,36 +537,50 @@ export function NewsFeed() {
         }
       }
     },
-    [submittedQuery],
+    [deferredQuery, activeCategory]
   );
 
-
-
+  // ── Initial load + reload on filter change ────────────────────────────────
   useEffect(() => {
-    const timer = window.setTimeout(() => {
+    const t = window.setTimeout(() => {
       void loadArticles(1).then(() => setLastSyncedAt(new Date()));
     }, 0);
-    return () => window.clearTimeout(timer);
+    return () => window.clearTimeout(t);
   }, [loadArticles]);
 
-  // Periodic dynamic polling: re-check for fresh news every 5 minutes and upon window focus
+  // ── Periodic polling (5 min) + focus ─────────────────────────────────────
   useEffect(() => {
     const interval = setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+      if (document.visibilityState === "visible") {
         void loadArticles(1).then(() => setLastSyncedAt(new Date()));
       }
     }, 5 * 60 * 1000);
 
-    const onFocus = () => {
+    const onFocus = () =>
       void loadArticles(1).then(() => setLastSyncedAt(new Date()));
-    };
     window.addEventListener("focus", onFocus);
-
     return () => {
       clearInterval(interval);
       window.removeEventListener("focus", onFocus);
     };
   }, [loadArticles]);
+
+  // ── Handlers ──────────────────────────────────────────────────────────────
+  const handleSearchSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setSubmittedQuery(query.trim());
+    setSavedOnly(false);
+  };
+
+  const handleClearSearch = () => {
+    setQuery("");
+    setSubmittedQuery("");
+  };
+
+  const handleCategoryChange = (slug: string) => {
+    setActiveCategory((prev) => (prev === slug ? "" : slug));
+    setSavedOnly(false);
+  };
 
   const handleManualRefresh = async () => {
     setRefreshing(true);
@@ -186,225 +589,343 @@ export function NewsFeed() {
     setRefreshing(false);
   };
 
-  function submitSearch(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setSubmittedQuery(query.trim());
-  }
-
-
-
-  function setRead(articleId: string) {
-    const next = readIds.includes(articleId)
-      ? readIds
-      : [...readIds, articleId];
+  const handleRead = (id: string) => {
+    const next = readIds.includes(id) ? readIds : [...readIds, id];
     setReadIds(next);
     writePreference(preferenceKeys.read, next);
-  }
+  };
 
-  const visibleArticles = (savedOnly ? savedArticles : articles).filter(
-    (article) => {
-      return !hideRead || !readIds.includes(article.id);
-    },
+  // ── Visible articles (client-side saved/read filters) ─────────────────────
+  const sourceArticles = savedOnly ? savedArticles : articles;
+  const visibleArticles = sourceArticles.filter(
+    (a) => !hideRead || !readIds.includes(a.id)
   );
 
-  return (
-    <section id="news-feed" className="grid gap-8">
+  const isFiltered = !!(deferredQuery || activeCategory || savedOnly);
 
-      <div>
-        <form className="mb-5 flex gap-2" onSubmit={submitSearch} role="search">
+  // ─────────────────────────────────────────────────────────────────────────
+  return (
+    <section id="news-feed" className="space-y-4">
+      {/* ── Toolbar ── */}
+      <div className="space-y-3">
+        {/* Row 1: Search */}
+        <form
+          className="flex gap-2"
+          onSubmit={handleSearchSubmit}
+          role="search"
+        >
           <label className="sr-only" htmlFor="news-search">
             Search technology news
           </label>
           <div className="relative flex-1">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--muted)]" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--muted)]" />
             <input
               id="news-search"
-              className="focus-ring w-full border border-[var(--line)] bg-[var(--panel)]/50 backdrop-blur-sm pl-11 pr-4 py-3 font-mono text-xs text-[var(--foreground)] placeholder:text-[var(--muted)] transition-colors focus:bg-[var(--panel)]"
+              type="search"
+              className="focus-ring w-full border border-[var(--line)] bg-[var(--panel)] pl-9 pr-8 py-2.5 font-mono text-xs text-[var(--foreground)] placeholder:text-[var(--muted)] transition-colors focus:border-[var(--cyan)]/50 focus:bg-[var(--panel-raised)]"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search the live signal..."
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search headlines and topics…"
+              autoComplete="off"
             />
+            {query && (
+              <button
+                type="button"
+                onClick={handleClearSearch}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)] hover:text-[var(--foreground)] transition-colors"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
           <button
-            className="focus-ring border border-[var(--cyan)] bg-[var(--cyan)]/10 text-[var(--cyan)] hover:bg-[var(--cyan)] hover:text-[var(--background)] px-6 py-3 font-mono text-[10px] font-bold uppercase tracking-[0.14em] transition-all duration-300 shadow-[0_0_15px_rgba(0,240,255,0.15)] hover:shadow-[0_0_25px_rgba(0,240,255,0.4)]"
             type="submit"
+            className="focus-ring border border-[var(--cyan)]/60 bg-[var(--cyan)]/10 text-[var(--cyan)] hover:bg-[var(--cyan)]/20 px-4 py-2.5 font-mono text-[10px] font-bold uppercase tracking-widest transition-colors"
           >
             Search
           </button>
         </form>
 
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] pb-3">
-          <div className="flex items-center gap-3">
-            <span className="font-mono text-xs uppercase tracking-[0.18em] text-[var(--foreground)]">
-              Latest signals
+        {/* Row 2: Category chips + View/Sort controls */}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* All / Saved toggle */}
+          <button
+            type="button"
+            onClick={() => setSavedOnly(false)}
+            className={`focus-ring border px-3 py-1 font-mono text-[10px] uppercase tracking-widest transition-colors ${
+              !savedOnly
+                ? "border-[var(--cyan)] bg-[var(--cyan)]/10 text-[var(--cyan)]"
+                : "border-[var(--line)] text-[var(--muted)] hover:border-[var(--cyan)]/50 hover:text-[var(--foreground)]"
+            }`}
+          >
+            All
+          </button>
+          <button
+            type="button"
+            onClick={() => setSavedOnly(true)}
+            className={`focus-ring border px-3 py-1 font-mono text-[10px] uppercase tracking-widest transition-colors ${
+              savedOnly
+                ? "border-[var(--cyan)] bg-[var(--cyan)]/10 text-[var(--cyan)]"
+                : "border-[var(--line)] text-[var(--muted)] hover:border-[var(--cyan)]/50 hover:text-[var(--foreground)]"
+            }`}
+          >
+            Saved
+          </button>
+
+          {/* Separator */}
+          <div className="h-4 w-px bg-[var(--line)] mx-1" />
+
+          {/* Category chips */}
+          {categories.slice(0, 8).map((cat) => (
+            <button
+              key={cat.slug}
+              type="button"
+              onClick={() => handleCategoryChange(cat.slug)}
+              className={`focus-ring border px-2.5 py-1 font-mono text-[10px] uppercase tracking-widest transition-colors ${
+                activeCategory === cat.slug
+                  ? "border-[var(--cyan)] bg-[var(--cyan)]/10 text-[var(--cyan)]"
+                  : "border-[var(--line)] text-[var(--muted)] hover:border-[var(--cyan)]/40 hover:text-[var(--foreground)]"
+              }`}
+            >
+              {cat.name}
+            </button>
+          ))}
+
+          {/* Spacer */}
+          <div className="flex-1" />
+
+          {/* Hide read toggle */}
+          <button
+            type="button"
+            onClick={() => {
+              const next = !hideRead;
+              setHideRead(next);
+              writePreference(preferenceKeys.hideRead, next);
+            }}
+            className={`focus-ring border px-2.5 py-1 font-mono text-[10px] uppercase tracking-widest transition-colors hidden sm:block ${
+              hideRead
+                ? "border-[var(--amber)] bg-[var(--amber)]/10 text-[var(--amber)]"
+                : "border-[var(--line)] text-[var(--muted)] hover:border-[var(--line)] hover:text-[var(--foreground)]"
+            }`}
+          >
+            {hideRead ? "Show read" : "Hide read"}
+          </button>
+
+          {/* View mode */}
+          <div className="flex border border-[var(--line)]">
+            <button
+              type="button"
+              onClick={() => setViewMode("grid")}
+              aria-label="Grid view"
+              className={`focus-ring p-1.5 transition-colors ${
+                viewMode === "grid"
+                  ? "bg-[var(--panel-raised)] text-[var(--cyan)]"
+                  : "text-[var(--muted)] hover:text-[var(--foreground)]"
+              }`}
+            >
+              <LayoutGrid className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("list")}
+              aria-label="List view"
+              className={`focus-ring p-1.5 border-l border-[var(--line)] transition-colors ${
+                viewMode === "list"
+                  ? "bg-[var(--panel-raised)] text-[var(--cyan)]"
+                  : "text-[var(--muted)] hover:text-[var(--foreground)]"
+              }`}
+            >
+              <List className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Row 3: Status bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
+          <div className="flex items-center gap-2.5 font-mono text-[10px] uppercase tracking-widest">
+            <span className="flex items-center gap-1.5 text-[var(--foreground)]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--cyan)] animate-pulse" />
+              {savedOnly
+                ? "Saved Articles"
+                : isFiltered
+                ? "Filtered Feed"
+                : "Latest Signals"}
             </span>
-            <span className="flex items-center gap-1.5 bg-[var(--cyan)] px-2 py-0.5 font-mono text-[9px] font-bold text-[var(--background)]">
-              <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--background)] animate-pulse" />
-              LIVE
-            </span>
-            <span className="hidden sm:inline font-mono text-[10px] text-[var(--muted)]">
+            <span className="text-[var(--muted)] hidden sm:inline">·</span>
+            <span className="text-[var(--muted)] hidden sm:inline">
               Auto-syncs every 3h
             </span>
           </div>
+
           <div className="flex items-center gap-3">
-            {lastSyncedAt ? (
-              <span className="hidden md:inline font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--muted)]">
+            {lastSyncedAt && (
+              <span className="hidden md:inline font-mono text-[9px] uppercase tracking-widest text-[var(--muted)]">
                 Synced {lastSyncedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
               </span>
-            ) : null}
+            )}
+
+            {/* Active filter badges */}
+            {deferredQuery && (
+              <span className="flex items-center gap-1 border border-[var(--line)] bg-[var(--panel)] px-2 py-0.5 font-mono text-[9px] text-[var(--muted)]">
+                "{deferredQuery}"
+                <button
+                  type="button"
+                  onClick={handleClearSearch}
+                  aria-label="Remove search filter"
+                  className="hover:text-[var(--foreground)]"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+
+            {activeCategory && (
+              <span className="flex items-center gap-1 border border-[var(--line)] bg-[var(--panel)] px-2 py-0.5 font-mono text-[9px] text-[var(--muted)]">
+                {categories.find((c) => c.slug === activeCategory)?.name ?? activeCategory}
+                <button
+                  type="button"
+                  onClick={() => setActiveCategory("")}
+                  aria-label="Remove category filter"
+                  className="hover:text-[var(--foreground)]"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+
             <button
               type="button"
               onClick={handleManualRefresh}
               disabled={loading || refreshing}
-              className="focus-ring flex items-center gap-1.5 border border-white/10 bg-[var(--panel)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--cyan)] hover:border-[var(--cyan)]/50 hover:bg-[var(--cyan)]/10 transition-colors"
-              title="Check for newly published news"
+              title="Refresh feed"
+              className="focus-ring flex items-center gap-1.5 border border-[var(--line)] bg-[var(--panel)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-widest text-[var(--muted)] hover:border-[var(--cyan)]/50 hover:text-[var(--cyan)] transition-colors disabled:opacity-50"
             >
-              <RefreshCw className={`w-3 h-3 ${refreshing ? "animate-spin" : ""}`} />
-              <span>{refreshing ? "Syncing..." : "Refresh"}</span>
+              <RefreshCw
+                className={`w-3 h-3 ${refreshing ? "animate-spin" : ""}`}
+              />
+              <span className="hidden sm:inline">
+                {refreshing ? "Syncing…" : "Refresh"}
+              </span>
             </button>
-            <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--muted)]">
-              Newest first
-            </span>
           </div>
         </div>
-
-        {error ? (
-          <div
-            className="flex items-start gap-4 border border-[var(--pink)]/40 bg-[var(--pink)]/5 p-6 backdrop-blur-sm"
-            role="alert"
-          >
-            <CircleAlert className="w-5 h-5 text-[var(--pink)] shrink-0 mt-0.5" />
-            <div>
-              <p className="font-mono text-xs uppercase tracking-[0.18em] text-[var(--pink)]">
-                Feed error
-              </p>
-              <p className="mt-2 text-sm text-[var(--foreground)]">{error}</p>
-              <button
-                className="focus-ring mt-4 border border-[var(--pink)]/30 hover:border-[var(--pink)]/80 hover:bg-[var(--pink)]/10 px-4 py-2 font-mono text-[10px] uppercase text-[var(--pink)] transition-colors"
-                type="button"
-                onClick={() => void loadArticles(1)}
-              >
-                Retry Connection
-              </button>
-            </div>
-          </div>
-        ) : null}
-        {loading ? <LoadingCards /> : null}
-        {!loading && !error && visibleArticles.length === 0 ? (
-          <div className="panel-glow flex flex-col items-center justify-center border border-dashed border-[var(--line)] bg-[var(--panel)]/40 p-16 text-center backdrop-blur-sm">
-            <Inbox className="w-12 h-12 text-[var(--cyan)]/50 mb-6" />
-            <p className="font-mono text-xs uppercase tracking-[0.18em] text-[var(--cyan)]">
-              No matching local records
-            </p>
-            <h2 className="mt-4 text-2xl font-semibold text-[var(--foreground)]">
-              {savedOnly
-                ? "No saved articles yet."
-                : hideRead
-                  ? "All matching articles are marked read."
-                  : "The feed returned no articles."}
-            </h2>
-            <p className="mx-auto mt-3 max-w-lg text-sm leading-6 text-[var(--muted)]">
-              {savedOnly
-                ? "Use Save on an article to keep it in this browser."
-                : "Try another preference, search, or category. Only provider-backed articles are shown."}
-            </p>
-          </div>
-        ) : null}
-
-        {!loading && !error && visibleArticles.length > 0 ? (
-          <div className="space-y-4">
-            {visibleArticles.map((article, index) => (
-              <article
-                key={article.id}
-                className="panel-glow group grid gap-5 border border-white/5 bg-[var(--panel)]/60 backdrop-blur-md p-5 transition-all duration-300 hover:-translate-y-1 hover:border-[var(--cyan)]/40 hover:shadow-[0_8px_30px_rgba(0,240,255,0.1)] sm:grid-cols-[150px_1fr] lg:grid-cols-[190px_1fr]"
-              >
-                <div className="relative min-h-32 overflow-hidden border border-white/10 bg-gradient-to-br from-cyan-950 via-[#0b2930] to-[#14201d]">
-                  {article.imageUrl ? (
-                    <div
-                      className="absolute inset-0 bg-cover bg-center opacity-75"
-                      style={{ backgroundImage: `url(${article.imageUrl})` }}
-                      aria-label="Article image"
-                    />
-                  ) : (
-                    <div className="absolute inset-0 flex items-center justify-center font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--muted)]">
-                      No image
-                    </div>
-                  )}
-                  <span className="absolute bottom-3 left-3 font-mono text-3xl font-bold text-white/40">
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
-                </div>
-                <div className="flex flex-col justify-between gap-5">
-                  <div>
-                    <div className="mb-3 flex flex-wrap items-center gap-3 font-mono text-[9px] uppercase tracking-[0.16em] text-[var(--cyan)]">
-                      <span>{article.sourceName}</span>
-                      <span className="text-[var(--muted)]">
-                        {formatPublishedAt(article.publishedAt)}
-                      </span>
-                    </div>
-                    <h2 className="max-w-2xl text-xl font-semibold leading-tight text-[var(--foreground)] transition group-hover:text-[var(--cyan)] sm:text-2xl">
-                      <Link
-                        href={`/articles/${article.slug}`}
-                        onClick={() => setRead(article.id)}
-                      >
-                        {article.title}
-                      </Link>
-                    </h2>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {article.categories.map((category) => (
-                        <span
-                          key={category}
-                          className="border border-[var(--line)] px-2 py-1 font-mono text-[9px] uppercase tracking-[0.1em] text-[var(--muted)]"
-                        >
-                          {category}
-                        </span>
-                      ))}
-                    </div>
-                    <p className="mt-3 max-w-2xl text-sm leading-6 text-[var(--muted)]">
-                      {article.summary ?? article.description}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-3 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--muted)]">
-                    <span>
-                      {article.readTimeMinutes
-                        ? `${article.readTimeMinutes} min read`
-                        : "Reading time unavailable"}
-                    </span>
-                    <div className="flex items-center gap-3">
-                      <BookmarkButton article={article} />
-                      <a
-                        className="flex items-center gap-1 text-[var(--cyan)] hover:text-white transition-colors"
-                        href={article.url}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Original source <ExternalLink className="w-3 h-3" />
-                      </a>
-                    </div>
-                  </div>
-                </div>
-              </article>
-            ))}
-          </div>
-        ) : null}
-
-        {hasMore && !savedOnly && !loading && !error && submittedQuery ? (
-          <button
-            className="focus-ring mt-8 flex w-full items-center justify-center gap-2 border border-white/10 bg-[var(--panel)]/40 backdrop-blur-md py-4 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--muted)] transition-all hover:border-[var(--cyan)]/50 hover:bg-[var(--cyan)]/5 hover:text-[var(--cyan)] hover:shadow-[0_0_20px_rgba(0,240,255,0.15)]"
-            type="button"
-            disabled={loadingMore}
-            onClick={() => void loadArticles(page + 1, true)}
-          >
-            {loadingMore ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" /> Loading more signals...
-              </>
-            ) : (
-              "Load more signals ↓"
-            )}
-          </button>
-        ) : null}
       </div>
+
+      {/* ── Error ── */}
+      {error && (
+        <div
+          className="flex items-start gap-4 border border-[var(--pink)]/40 bg-[var(--pink)]/5 p-5"
+          role="alert"
+        >
+          <CircleAlert className="w-5 h-5 text-[var(--pink)] shrink-0 mt-0.5" />
+          <div>
+            <p className="font-mono text-xs uppercase tracking-widest text-[var(--pink)]">
+              Feed error
+            </p>
+            <p className="mt-1.5 text-sm text-[var(--foreground)]">{error}</p>
+            <button
+              type="button"
+              onClick={() => void loadArticles(1)}
+              className="focus-ring mt-3 border border-[var(--pink)]/40 hover:bg-[var(--pink)]/10 px-4 py-1.5 font-mono text-[10px] uppercase tracking-widest text-[var(--pink)] transition-colors"
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Loading ── */}
+      {loading && !error && <LoadingSkeletons view={viewMode} />}
+
+      {/* ── Empty state ── */}
+      {!loading && !error && visibleArticles.length === 0 && (
+        <div className="flex flex-col items-center justify-center border border-dashed border-[var(--line)] bg-[var(--panel)]/40 p-16 text-center">
+          <Inbox className="w-10 h-10 text-[var(--cyan)]/40 mb-5" />
+          <p className="font-mono text-xs uppercase tracking-widest text-[var(--cyan)]">
+            No results
+          </p>
+          <h2 className="mt-3 text-xl font-semibold text-[var(--foreground)]">
+            {savedOnly
+              ? "No saved articles yet."
+              : hideRead
+              ? "All articles are marked read."
+              : isFiltered
+              ? "No articles match your filters."
+              : "The feed is empty."}
+          </h2>
+          <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-[var(--muted)]">
+            {savedOnly
+              ? "Bookmark an article to see it here."
+              : isFiltered
+              ? "Try adjusting your search or category filters."
+              : "Articles will appear once ingestion runs."}
+          </p>
+          {isFiltered && (
+            <button
+              type="button"
+              onClick={() => {
+                handleClearSearch();
+                setActiveCategory("");
+                setSavedOnly(false);
+              }}
+              className="focus-ring mt-4 border border-[var(--line)] hover:border-[var(--cyan)]/50 px-4 py-2 font-mono text-[10px] uppercase tracking-widest text-[var(--muted)] hover:text-[var(--cyan)] transition-colors"
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* ── Article grid / list ── */}
+      {!loading && !error && visibleArticles.length > 0 && (
+        <>
+          <div
+            className={
+              viewMode === "grid"
+                ? "grid gap-4 sm:grid-cols-2"
+                : "space-y-2"
+            }
+          >
+            {visibleArticles.map((article) =>
+              viewMode === "grid" ? (
+                <GridCard
+                  key={article.id}
+                  article={article}
+                  isRead={readIds.includes(article.id)}
+                  onRead={handleRead}
+                />
+              ) : (
+                <ListCard
+                  key={article.id}
+                  article={article}
+                  isRead={readIds.includes(article.id)}
+                  onRead={handleRead}
+                />
+              )
+            )}
+          </div>
+
+          {/* Load more */}
+          {hasMore && !savedOnly && (
+            <button
+              type="button"
+              disabled={loadingMore}
+              onClick={() => void loadArticles(page + 1, true)}
+              className="focus-ring mt-4 flex w-full items-center justify-center gap-2 border border-[var(--line)] bg-[var(--panel)] py-3 font-mono text-[10px] uppercase tracking-widest text-[var(--muted)] hover:border-[var(--cyan)]/40 hover:text-[var(--cyan)] transition-colors disabled:opacity-50"
+            >
+              {loadingMore ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Loading…
+                </>
+              ) : (
+                "Load more"
+              )}
+            </button>
+          )}
+        </>
+      )}
     </section>
   );
 }
