@@ -1,16 +1,13 @@
 "use client";
 
 import {
-  FormEvent,
   useCallback,
   useEffect,
   useState,
   useRef,
-  useDeferredValue,
 } from "react";
 import Link from "next/link";
 import {
-  Search,
   ExternalLink,
   CircleAlert,
   Inbox,
@@ -83,7 +80,7 @@ function timeAgo(value: string) {
   );
 }
 
-// ─── Skeleton ─────────────────────────────────────────────────────────────────
+// ─── Skeleton ────────────────────────────────────────────────────────────────
 
 function SkeletonCard({ view }: { view: ViewMode }) {
   if (view === "list") {
@@ -118,11 +115,7 @@ function LoadingSkeletons({ view }: { view: ViewMode }) {
       role="status"
       aria-label="Loading articles"
       aria-busy="true"
-      className={
-        view === "grid"
-          ? "grid gap-4 sm:grid-cols-2"
-          : "space-y-3"
-      }
+      className={view === "grid" ? "grid gap-4 sm:grid-cols-2" : "space-y-3"}
     >
       {[1, 2, 3, 4, 5, 6].map((i) => (
         <SkeletonCard key={i} view={view} />
@@ -131,7 +124,7 @@ function LoadingSkeletons({ view }: { view: ViewMode }) {
   );
 }
 
-// ─── Fallback Image ──────────────────────────────────────────────────────────
+// ─── Thumbnail ───────────────────────────────────────────────────────────────
 
 function ArticleThumbnail({
   imageUrl,
@@ -168,7 +161,6 @@ function ArticleThumbnail({
           </span>
         </div>
       )}
-      {/* Subtle overlay for text readability on images */}
       {showImage && (
         <div className="absolute inset-0 bg-gradient-to-t from-[var(--background)]/60 to-transparent" />
       )}
@@ -176,7 +168,7 @@ function ArticleThumbnail({
   );
 }
 
-// ─── Bookmark Button ──────────────────────────────────────────────────────────
+// ─── Inline Bookmark ─────────────────────────────────────────────────────────
 
 function InlineBookmark({ article }: { article: PreferenceArticle }) {
   const [saved, setSaved] = useState(false);
@@ -196,10 +188,7 @@ function InlineBookmark({ article }: { article: PreferenceArticle }) {
   function toggle(e: React.MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
-    const bookmarks = readPreference<PreferenceArticle[]>(
-      preferenceKeys.bookmarks,
-      []
-    );
+    const bookmarks = readPreference<PreferenceArticle[]>(preferenceKeys.bookmarks, []);
     const next = saved
       ? bookmarks.filter((item) => item.id !== article.id)
       : [...bookmarks.filter((item) => item.id !== article.id), article];
@@ -243,9 +232,7 @@ function GridCard({
   return (
     <article
       className={`group flex flex-col border bg-[var(--panel)] overflow-hidden transition-all duration-200 hover:border-[var(--cyan)]/40 hover:shadow-[0_4px_20px_rgba(0,240,255,0.08)] ${
-        isRead
-          ? "border-[var(--line)]/50 opacity-70"
-          : "border-[var(--line)]"
+        isRead ? "border-[var(--line)]/50 opacity-70" : "border-[var(--line)]"
       }`}
     >
       {/* Thumbnail — 16:9 */}
@@ -264,7 +251,7 @@ function GridCard({
 
       {/* Body */}
       <div className="flex flex-col flex-1 p-4 gap-3">
-        {/* Meta row */}
+        {/* Meta */}
         <div className="flex flex-wrap items-center gap-2 font-mono text-[9px] uppercase tracking-[0.14em]">
           {article.categories[0] && (
             <span className="border border-[var(--cyan)]/30 bg-[var(--cyan)]/5 text-[var(--cyan)] px-1.5 py-0.5">
@@ -272,7 +259,9 @@ function GridCard({
             </span>
           )}
           <span className="text-[var(--muted)]">{article.sourceName}</span>
-          <span className="text-[var(--muted)] ml-auto">{timeAgo(article.publishedAt)}</span>
+          <span className="text-[var(--muted)] ml-auto">
+            {timeAgo(article.publishedAt)}
+          </span>
         </div>
 
         {/* Headline */}
@@ -286,7 +275,7 @@ function GridCard({
           </Link>
         </h2>
 
-        {/* Summary / description */}
+        {/* Summary */}
         {blurb && (
           <p className="text-xs leading-relaxed text-[var(--muted)] line-clamp-3 flex-1">
             {hasSummary && (
@@ -341,9 +330,7 @@ function ListCard({
   return (
     <article
       className={`group flex gap-3 border bg-[var(--panel)] p-3 transition-all duration-200 hover:border-[var(--cyan)]/40 hover:shadow-[0_2px_12px_rgba(0,240,255,0.06)] ${
-        isRead
-          ? "border-[var(--line)]/50 opacity-70"
-          : "border-[var(--line)]"
+        isRead ? "border-[var(--line)]/50 opacity-70" : "border-[var(--line)]"
       }`}
     >
       {/* Thumbnail */}
@@ -428,10 +415,7 @@ export function NewsFeed() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Filters & search
-  const [query, setQuery] = useState("");
-  const [submittedQuery, setSubmittedQuery] = useState("");
-  const deferredQuery = useDeferredValue(submittedQuery);
+  // Filters
   const [activeCategory, setActiveCategory] = useState<string>("");
 
   // Categories
@@ -501,7 +485,6 @@ export function NewsFeed() {
           page: String(nextPage),
           limit: "20",
         });
-        if (deferredQuery) params.set("q", deferredQuery);
         if (activeCategory) params.set("category", activeCategory);
 
         const res = await fetch(`/api/articles?${params}`, {
@@ -512,7 +495,7 @@ export function NewsFeed() {
         if (!res.ok) throw new Error("The live feed could not be loaded.");
         const data = (await res.json()) as ArticlesResponse;
 
-        // Deduplicate when appending
+        // Deduplicate on append
         setArticles((current) => {
           if (!append) return data.articles;
           const existingIds = new Set(current.map((a) => a.id));
@@ -537,7 +520,7 @@ export function NewsFeed() {
         }
       }
     },
-    [deferredQuery, activeCategory]
+    [activeCategory]
   );
 
   // ── Initial load + reload on filter change ────────────────────────────────
@@ -548,7 +531,7 @@ export function NewsFeed() {
     return () => window.clearTimeout(t);
   }, [loadArticles]);
 
-  // ── Periodic polling (5 min) + focus ─────────────────────────────────────
+  // ── Periodic polling (5 min) + window focus ───────────────────────────────
   useEffect(() => {
     const interval = setInterval(() => {
       if (document.visibilityState === "visible") {
@@ -566,17 +549,6 @@ export function NewsFeed() {
   }, [loadArticles]);
 
   // ── Handlers ──────────────────────────────────────────────────────────────
-  const handleSearchSubmit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setSubmittedQuery(query.trim());
-    setSavedOnly(false);
-  };
-
-  const handleClearSearch = () => {
-    setQuery("");
-    setSubmittedQuery("");
-  };
-
   const handleCategoryChange = (slug: string) => {
     setActiveCategory((prev) => (prev === slug ? "" : slug));
     setSavedOnly(false);
@@ -595,59 +567,19 @@ export function NewsFeed() {
     writePreference(preferenceKeys.read, next);
   };
 
-  // ── Visible articles (client-side saved/read filters) ─────────────────────
+  // ── Derived state ─────────────────────────────────────────────────────────
   const sourceArticles = savedOnly ? savedArticles : articles;
   const visibleArticles = sourceArticles.filter(
     (a) => !hideRead || !readIds.includes(a.id)
   );
-
-  const isFiltered = !!(deferredQuery || activeCategory || savedOnly);
+  const isFiltered = !!(activeCategory || savedOnly);
 
   // ─────────────────────────────────────────────────────────────────────────
   return (
     <section id="news-feed" className="space-y-4">
       {/* ── Toolbar ── */}
       <div className="space-y-3">
-        {/* Row 1: Search */}
-        <form
-          className="flex gap-2"
-          onSubmit={handleSearchSubmit}
-          role="search"
-        >
-          <label className="sr-only" htmlFor="news-search">
-            Search technology news
-          </label>
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--muted)]" />
-            <input
-              id="news-search"
-              type="search"
-              className="focus-ring w-full border border-[var(--line)] bg-[var(--panel)] pl-9 pr-8 py-2.5 font-mono text-xs text-[var(--foreground)] placeholder:text-[var(--muted)] transition-colors focus:border-[var(--cyan)]/50 focus:bg-[var(--panel-raised)]"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search headlines and topics…"
-              autoComplete="off"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={handleClearSearch}
-                aria-label="Clear search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)] hover:text-[var(--foreground)] transition-colors"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-          <button
-            type="submit"
-            className="focus-ring border border-[var(--cyan)]/60 bg-[var(--cyan)]/10 text-[var(--cyan)] hover:bg-[var(--cyan)]/20 px-4 py-2.5 font-mono text-[10px] font-bold uppercase tracking-widest transition-colors"
-          >
-            Search
-          </button>
-        </form>
-
-        {/* Row 2: Category chips + View/Sort controls */}
+        {/* Row 1: Category chips + View controls */}
         <div className="flex flex-wrap items-center gap-2">
           {/* All / Saved toggle */}
           <button
@@ -741,7 +673,7 @@ export function NewsFeed() {
           </div>
         </div>
 
-        {/* Row 3: Status bar */}
+        {/* Row 2: Status bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
           <div className="flex items-center gap-2.5 font-mono text-[10px] uppercase tracking-widest">
             <span className="flex items-center gap-1.5 text-[var(--foreground)]">
@@ -761,28 +693,19 @@ export function NewsFeed() {
           <div className="flex items-center gap-3">
             {lastSyncedAt && (
               <span className="hidden md:inline font-mono text-[9px] uppercase tracking-widest text-[var(--muted)]">
-                Synced {lastSyncedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                Synced{" "}
+                {lastSyncedAt.toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
               </span>
             )}
 
-            {/* Active filter badges */}
-            {deferredQuery && (
-              <span className="flex items-center gap-1 border border-[var(--line)] bg-[var(--panel)] px-2 py-0.5 font-mono text-[9px] text-[var(--muted)]">
-                "{deferredQuery}"
-                <button
-                  type="button"
-                  onClick={handleClearSearch}
-                  aria-label="Remove search filter"
-                  className="hover:text-[var(--foreground)]"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-
+            {/* Active category badge */}
             {activeCategory && (
               <span className="flex items-center gap-1 border border-[var(--line)] bg-[var(--panel)] px-2 py-0.5 font-mono text-[9px] text-[var(--muted)]">
-                {categories.find((c) => c.slug === activeCategory)?.name ?? activeCategory}
+                {categories.find((c) => c.slug === activeCategory)?.name ??
+                  activeCategory}
                 <button
                   type="button"
                   onClick={() => setActiveCategory("")}
@@ -858,14 +781,13 @@ export function NewsFeed() {
             {savedOnly
               ? "Bookmark an article to see it here."
               : isFiltered
-              ? "Try adjusting your search or category filters."
+              ? "Try a different category or clear filters."
               : "Articles will appear once ingestion runs."}
           </p>
           {isFiltered && (
             <button
               type="button"
               onClick={() => {
-                handleClearSearch();
                 setActiveCategory("");
                 setSavedOnly(false);
               }}
