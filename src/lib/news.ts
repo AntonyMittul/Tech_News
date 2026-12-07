@@ -31,6 +31,7 @@ export type ArticleQuery = {
 export async function getArticles(input: ArticleQuery = {}) {
   const page = Math.max(input.page ?? 1, 1);
   const limit = Math.min(Math.max(input.limit ?? 20, 1), 50);
+  const candidateLimit = Math.min(Math.max(limit * 4, limit + 1), 100);
   const filters = [ne(articles.status, "hidden"), readableArticleFilter()];
 
   if (input.query) {
@@ -62,10 +63,12 @@ export async function getArticles(input: ArticleQuery = {}) {
     .leftJoin(articleSummaries, eq(articleSummaries.articleId, articles.id))
     .where(and(...filters))
     .orderBy(desc(articles.publishedAt))
-    .limit(limit + 1)
+    .limit(candidateLimit)
     .offset((page - 1) * limit);
 
-  const visibleRows = rows.slice(0, limit);
+  const visibleRows = rows
+    .filter((article) => isUsefulHeadline(article.title) && pickCompleteSummary(article.summary, article.description, article.contentExcerpt))
+    .slice(0, limit);
   const categoryRows = visibleRows.length
     ? await db
         .select({ articleId: articleCategories.articleId, name: categories.name })
@@ -95,14 +98,14 @@ export async function getArticles(input: ArticleQuery = {}) {
         imageUrl: article.imageUrl,
         description,
         readTimeMinutes: article.readTimeMinutes,
-        summary: pickCompleteSummary(decodeHtmlEntities(article.summary), description, contentExcerpt) ?? "Read the original source for the complete report.",
+        summary: pickCompleteSummary(decodeHtmlEntities(article.summary), description, contentExcerpt)!,
         status: article.status,
         categories: categoryMap.get(article.id) ?? [],
       };
     }),
     page,
     limit,
-    hasMore: rows.length > limit,
+    hasMore: rows.length >= candidateLimit || visibleRows.length === limit,
   };
 }
 
@@ -157,6 +160,12 @@ export async function getArticleBySlug(slug: string) {
     .limit(1);
 
   if (!article) return undefined;
+  const summary = pickCompleteSummary(
+    decodeHtmlEntities(article.summary),
+    decodeHtmlEntities(article.description),
+    decodeHtmlEntities(article.contentExcerpt),
+  );
+  if (!summary) return undefined;
 
   const [categoryRows, tagRows] = await Promise.all([
     db
@@ -186,6 +195,9 @@ export async function getArticleBySlug(slug: string) {
           title: articles.title,
           sourceName: sources.name,
           publishedAt: articles.publishedAt,
+          summary: articleSummaries.summary,
+          description: articles.description,
+          contentExcerpt: articles.contentExcerpt,
         })
         .from(articles)
         .innerJoin(sources, eq(articles.sourceId, sources.id))
@@ -200,12 +212,14 @@ export async function getArticleBySlug(slug: string) {
     title: decodeHtmlEntities(article.title) ?? article.title,
     description: decodeHtmlEntities(article.description),
     contentExcerpt: decodeHtmlEntities(article.contentExcerpt),
-    summary: pickCompleteSummary(decodeHtmlEntities(article.summary), decodeHtmlEntities(article.description), decodeHtmlEntities(article.contentExcerpt)),
+    summary,
     keyPoints: article.keyPoints?.map((point) => decodeHtmlEntities(point) ?? point) ?? null,
     whyItMatters: decodeHtmlEntities(article.whyItMatters),
     categories: categoryRows,
     tags: tagRows,
-    related: related.map((item) => ({ ...item, title: decodeHtmlEntities(item.title) ?? item.title })),
+    related: related
+      .filter((item) => isUsefulHeadline(item.title) && pickCompleteSummary(item.summary, item.description, item.contentExcerpt))
+      .map((item) => ({ ...item, title: decodeHtmlEntities(item.title) ?? item.title })),
   };
 }
 
@@ -225,6 +239,9 @@ export async function getCategories() {
         categoryId: articleCategories.categoryId,
         articleId: articles.id,
         title: articles.title,
+        summary: articleSummaries.summary,
+        description: articles.description,
+        contentExcerpt: articles.contentExcerpt,
       })
       .from(articleCategories)
       .innerJoin(articles, eq(articleCategories.articleId, articles.id))
@@ -234,6 +251,7 @@ export async function getCategories() {
 
   const articleCounts = new Map<string, number>();
   for (const article of articleRows) {
+    if (!isUsefulHeadline(article.title) || !pickCompleteSummary(article.summary, article.description, article.contentExcerpt)) continue;
     articleCounts.set(article.categoryId, (articleCounts.get(article.categoryId) ?? 0) + 1);
   }
 

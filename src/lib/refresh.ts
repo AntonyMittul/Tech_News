@@ -2,7 +2,7 @@ import { desc, eq } from "drizzle-orm";
 
 import { db } from "@/db";
 import { ingestionRuns } from "@/db/schema";
-import { runIngestion } from "./ingestion";
+import { backfillMissingImages, runIngestion } from "./ingestion";
 import { enrichPendingArticles } from "./ai/enrich-pending";
 
 const focusedQueries = [
@@ -46,6 +46,12 @@ export async function refreshLiveNews() {
     } catch (error) {
       console.error("Auto-enrichment after refresh failed:", error);
     }
+  }
+
+  try {
+    await backfillMissingImages(20);
+  } catch (error) {
+    console.error("Image backfill failed:", error);
   }
 
   return { ingestion };

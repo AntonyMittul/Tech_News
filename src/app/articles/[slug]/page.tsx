@@ -64,13 +64,7 @@ export default async function ArticlePage({
   const { slug } = await params;
   const article = await getArticleBySlug(slug);
   if (!article) notFound();
-  const summaryText =
-    pickCompleteSummary(
-      article.summary,
-      article.description,
-      article.contentExcerpt,
-    ) ??
-    "The source did not provide a complete summary. Read the original article for the complete report.";
+  const summaryText = article.summary;
   const summaryBlocks = formatTextBlocks(summaryText);
 
   const bookmarkArticle = {

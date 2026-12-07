@@ -101,12 +101,12 @@ export async function extractOgImage(url: string): Promise<string | undefined> {
     const ogMatch = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) 
                  || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
                  
-    if (ogMatch && ogMatch[1]) return ogMatch[1];
+    if (ogMatch && ogMatch[1]) return new URL(ogMatch[1], url).toString();
     
     const twitterMatch = html.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i)
                       || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image["']/i);
                       
-    if (twitterMatch && twitterMatch[1]) return twitterMatch[1];
+    if (twitterMatch && twitterMatch[1]) return new URL(twitterMatch[1], url).toString();
     
     return undefined;
   } catch (error) {

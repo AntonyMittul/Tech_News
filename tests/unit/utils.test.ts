@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { canonicalizeUrl, clampLimit, decodeHtmlEntities, fingerprintArticle, stripHtml } from "@/lib/ingestion/utils";
+import { canonicalizeUrl, clampLimit, decodeHtmlEntities, extractOgImage, fingerprintArticle, stripHtml } from "@/lib/ingestion/utils";
+
+afterEach(() => vi.restoreAllMocks());
 
 describe("ingestion utilities", () => {
   it("canonicalizes tracking parameters and fragments", () => {
@@ -22,5 +24,15 @@ describe("ingestion utilities", () => {
     expect(clampLimit(-3)).toBe(1);
     expect(clampLimit(999, 10)).toBe(10);
     expect(clampLimit(4.9)).toBe(4);
+  });
+
+  it("resolves publisher Open Graph images, including relative URLs", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
+      '<meta property="og:image" content="/images/story.jpg">',
+      { status: 200 },
+    )));
+    await expect(extractOgImage("https://publisher.example/story")).resolves.toBe(
+      "https://publisher.example/images/story.jpg",
+    );
   });
 });

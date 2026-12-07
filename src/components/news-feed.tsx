@@ -19,6 +19,13 @@ import {
   Clock,
   LayoutGrid,
   List,
+  BrainCircuit,
+  Code2,
+  Database,
+  ShieldCheck,
+  Users,
+  BarChart3,
+  Cpu,
 } from "lucide-react";
 
 import {
@@ -130,14 +137,30 @@ function LoadingSkeletons({ view }: { view: ViewMode }) {
 function ArticleThumbnail({
   imageUrl,
   title,
+  category,
   className = "",
 }: {
   imageUrl: string | null;
   title: string;
+  category?: string;
   className?: string;
 }) {
   const [imgError, setImgError] = useState(false);
   const showImage = imageUrl && !imgError;
+  const categoryName = category ?? "Technology";
+  const CoverIcon = categoryName.toLowerCase().includes("artificial")
+    ? BrainCircuit
+    : categoryName.toLowerCase().includes("data")
+      ? BarChart3
+      : categoryName.toLowerCase().includes("security")
+        ? ShieldCheck
+        : categoryName.toLowerCase().includes("hiring")
+          ? Users
+          : categoryName.toLowerCase().includes("software")
+            ? Code2
+            : categoryName.toLowerCase().includes("corporate")
+              ? Database
+              : Cpu;
 
   return (
     <div
@@ -153,13 +176,21 @@ function ArticleThumbnail({
           onError={() => setImgError(true)}
         />
       ) : (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 p-2">
-          <span className="text-[var(--cyan)]/20 font-mono text-2xl font-bold select-none">
-            BB
-          </span>
-          <span className="text-[var(--muted)] font-mono text-[9px] uppercase tracking-widest text-center line-clamp-2 px-2">
-            {title.slice(0, 40)}
-          </span>
+        <div className="absolute inset-0 flex flex-col justify-between overflow-hidden bg-[radial-gradient(circle_at_80%_20%,rgba(0,240,255,0.18),transparent_38%),linear-gradient(135deg,#071a2b,#08101f_55%,#111827)] p-4">
+          <div className="flex items-center justify-between">
+            <CoverIcon className="h-8 w-8 text-[var(--cyan)]/70" strokeWidth={1.25} aria-hidden="true" />
+            <span className="font-mono text-[9px] uppercase tracking-[0.2em] text-[var(--cyan)]/70">
+              Signal cover
+            </span>
+          </div>
+          <div>
+            <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-[var(--cyan)]">
+              {categoryName}
+            </p>
+            <p className="mt-2 line-clamp-3 text-sm font-semibold leading-snug text-white/90">
+              {title}
+            </p>
+          </div>
         </div>
       )}
       {showImage && (
@@ -245,6 +276,7 @@ function GridCard({
         <ArticleThumbnail
           imageUrl={article.imageUrl}
           title={article.title}
+          category={article.categories[0]}
           className="aspect-video w-full"
         />
       </Link>
@@ -343,6 +375,7 @@ function ListCard({
         <ArticleThumbnail
           imageUrl={article.imageUrl}
           title={article.title}
+          category={article.categories[0]}
           className="w-24 h-16"
         />
       </Link>

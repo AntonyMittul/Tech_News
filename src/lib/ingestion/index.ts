@@ -1,11 +1,11 @@
-import { and, eq, gte, ne } from "drizzle-orm";
+import { and, eq, gte, isNull, ne } from "drizzle-orm";
 
 import { db } from "@/db";
 import { articleCategories, articleTags, articles, categories, ingestionRuns, sources, tags } from "@/db/schema";
 import { classifyArticle, titleSimilarity } from "./classify";
 import type { FetchArticlesInput, NormalizedArticle, ProviderName } from "./types";
 import { getProvider } from "./providers";
-import { canonicalizeUrl, fingerprintArticle, slugify } from "./utils";
+import { canonicalizeUrl, extractOgImage, fingerprintArticle, slugify } from "./utils";
 
 export async function fetchProviderArticles(providerName: ProviderName, input?: FetchArticlesInput) {
   return getProvider(providerName).fetchArticles(input);
@@ -20,8 +20,11 @@ export async function persistArticles(providerName: ProviderName, sourceId: stri
     .select({ id: articles.id, title: articles.title, publishedAt: articles.publishedAt })
     .from(articles)
     .where(and(ne(articles.status, "hidden"), gte(articles.publishedAt, new Date(Date.now() - 72 * 60 * 60 * 1000))));
+  const resolvedImages = await Promise.all(
+    items.map((item) => item.imageUrl ? Promise.resolve(item.imageUrl) : extractOgImage(item.url)),
+  );
 
-  for (const item of items) {
+  for (const [index, item] of items.entries()) {
     const canonicalUrl = canonicalizeUrl(item.url);
     const semanticDuplicate = recentArticles.some(
       (existing) => Math.abs(existing.publishedAt.getTime() - item.publishedAt.getTime()) < 72 * 60 * 60 * 1000 && titleSimilarity(existing.title, item.title) >= 0.82,
@@ -44,7 +47,7 @@ export async function persistArticles(providerName: ProviderName, sourceId: stri
         canonicalUrl,
         author: item.author,
         publishedAt: item.publishedAt,
-        imageUrl: item.imageUrl,
+        imageUrl: resolvedImages[index],
         description: item.description,
         contentExcerpt: item.contentExcerpt,
         language: item.language ?? "en",
@@ -78,6 +81,25 @@ export async function persistArticles(providerName: ProviderName, sourceId: stri
   }
 
   return { inserted, skipped, duplicates };
+}
+
+export async function backfillMissingImages(requestedLimit = 20) {
+  const limit = Math.min(Math.max(requestedLimit, 1), 50);
+  const candidates = await db
+    .select({ id: articles.id, url: articles.canonicalUrl })
+    .from(articles)
+    .where(and(isNull(articles.imageUrl), ne(articles.status, "hidden")))
+    .orderBy(articles.publishedAt)
+    .limit(limit);
+
+  let updated = 0;
+  for (const article of candidates) {
+    const imageUrl = await extractOgImage(article.url);
+    if (!imageUrl) continue;
+    await db.update(articles).set({ imageUrl, updatedAt: new Date() }).where(eq(articles.id, article.id));
+    updated += 1;
+  }
+  return { attempted: candidates.length, updated };
 }
 
 export async function runIngestion(providerName: ProviderName, input: FetchArticlesInput = {}) {
