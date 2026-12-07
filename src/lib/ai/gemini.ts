@@ -11,12 +11,26 @@ const enrichmentSchema = z.object({
 
 export type ArticleEnrichment = z.infer<typeof enrichmentSchema>;
 
-export function validateEnrichment(value: unknown) {
+export function validateEnrichment(value: unknown, sourceText = "") {
   const enrichment = enrichmentSchema.parse(value);
   if (!isCompleteSummary(enrichment.summary)) {
     throw new Error("Gemini returned an incomplete summary");
   }
+  const normalizedPoints = enrichment.keyPoints.map((point) => point.trim().toLowerCase());
+  if (new Set(normalizedPoints).size !== normalizedPoints.length) {
+    throw new Error("Gemini returned duplicate key points");
+  }
+  if (sourceText && !hasSourceOverlap(enrichment.summary, sourceText)) {
+    throw new Error("Gemini summary is not grounded in the source material");
+  }
   return enrichment;
+}
+
+function hasSourceOverlap(summary: string, sourceText: string) {
+  const stopWords = new Set(["about", "after", "because", "could", "from", "have", "into", "more", "that", "than", "their", "there", "these", "they", "this", "through", "using", "with", "would"]);
+  const sourceTokens = new Set(sourceText.toLowerCase().match(/[a-z][a-z0-9-]{4,}/g)?.filter((token) => !stopWords.has(token)) ?? []);
+  const summaryTokens = summary.toLowerCase().match(/[a-z][a-z0-9-]{4,}/g) ?? [];
+  return summaryTokens.filter((token) => sourceTokens.has(token)).length >= 2;
 }
 
 const responseSchema = {
@@ -71,5 +85,5 @@ export async function enrichArticle(input: {
 
   const text = response.text;
   if (!text) throw new Error("Gemini returned an empty response");
-  return validateEnrichment(JSON.parse(text));
+  return validateEnrichment(JSON.parse(text), `${input.title}\n${sourceText}`);
 }

@@ -8,6 +8,13 @@
       "when": 1790771071266,
       "tag": "0000_mean_black_queen",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796659305307,
+      "tag": "0001_flippant_bucky",
+      "breakpoints": true
     }
   ]
 }

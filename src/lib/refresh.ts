@@ -2,8 +2,9 @@ import { desc, eq } from "drizzle-orm";
 
 import { db } from "@/db";
 import { ingestionRuns } from "@/db/schema";
-import { backfillMissingImages, runIngestion } from "./ingestion";
+import { backfillMissingImages, backfillMissingPublisherAttribution, runIngestion } from "./ingestion";
 import { enrichPendingArticles } from "./ai/enrich-pending";
+import type { ProviderName } from "./ingestion/types";
 
 const focusedQueries = [
   '("artificial intelligence" | "new model" | "model release" | GPT | OpenAI | Anthropic | "Google DeepMind" | "Meta AI" | LLM | benchmark | "AI research" | "AI safety")',
@@ -13,17 +14,39 @@ const focusedQueries = [
   '(acquisition | funding | earnings | regulation | "tech company" | startup | valuation)',
 ];
 
-export async function refreshLiveNews() {
+type IngestionStatus = {
+  provider: ProviderName;
+  status: "completed" | "failed" | "skipped";
+  fetched?: number;
+  inserted?: number;
+  skipped?: number;
+  duplicates?: number;
+  error?: string;
+};
+
+export type RefreshResult = {
+  status: "completed" | "completed_with_errors";
+  startedAt: string;
+  completedAt: string;
+  ingestion: IngestionStatus[];
+  enrichment: { status: "completed" | "failed" | "skipped"; completed: number; failed: number; pending?: number; error?: string };
+  images: { status: "completed" | "failed"; attempted: number; updated: number; error?: string };
+  attribution: { status: "completed" | "failed"; attempted: number; updated: number; error?: string };
+};
+
+async function performRefresh(): Promise<RefreshResult> {
+  const startedAt = new Date();
   const lookbackHours = Number(process.env.INGESTION_LOOKBACK_HOURS ?? "48");
   const publishedAfter = new Date(Date.now() - lookbackHours * 60 * 60 * 1000);
   const limit = Math.max(Number(process.env.INGESTION_LIMIT ?? "15"), 15);
-  const ingestion = [];
+  const ingestion: IngestionStatus[] = [];
 
   // 1. Ingest from Hacker News (Free public API, zero authentication required, always live)
   try {
-    ingestion.push(await runIngestion("hacker-news", { limit }));
+    ingestion.push({ status: "completed", ...(await runIngestion("hacker-news", { limit })) });
   } catch (error) {
     console.error("Hacker News ingestion failed:", error);
+    ingestion.push({ provider: "hacker-news", status: "failed", error: error instanceof Error ? error.message : "Unknown ingestion error" });
   }
 
   // 2. Ingest from TheNewsAPI (If token is available) with broadened AI & tech focus
@@ -31,34 +54,58 @@ export async function refreshLiveNews() {
   if (thenewsapiToken) {
     const combinedQuery = focusedQueries.join(" | ");
     try {
-      ingestion.push(await runIngestion("thenewsapi", { limit: limit * 2, publishedAfter, query: combinedQuery }));
+      ingestion.push({ status: "completed", ...(await runIngestion("thenewsapi", { limit: limit * 2, publishedAfter, query: combinedQuery })) });
     } catch (error) {
       console.error("TheNewsAPI ingestion failed:", error);
+      ingestion.push({ provider: "thenewsapi", status: "failed", error: error instanceof Error ? error.message : "Unknown ingestion error" });
     }
   } else {
     console.warn("THENEWSAPI_API_TOKEN is not configured; skipped thenewsapi provider.");
+    ingestion.push({ provider: "thenewsapi", status: "skipped", error: "THENEWSAPI_API_TOKEN is not configured" });
   }
 
-  // 3. Trigger AI enrichment for pending articles if GEMINI_API_KEY is configured
+  let enrichment: RefreshResult["enrichment"] = { status: "skipped", completed: 0, failed: 0 };
   if (process.env.GEMINI_API_KEY) {
     try {
-      await enrichPendingArticles(5);
+      const result = await enrichPendingArticles(5);
+      enrichment = { status: result.failed > 0 ? "failed" : "completed", completed: result.completed, failed: result.failed, pending: result.pending };
     } catch (error) {
       console.error("Auto-enrichment after refresh failed:", error);
+      enrichment = { status: "failed", completed: 0, failed: 1, error: error instanceof Error ? error.message : "Unknown enrichment error" };
     }
-  }
+  } else enrichment = { status: "skipped", completed: 0, failed: 0, error: "GEMINI_API_KEY is not configured" };
 
+  let images: RefreshResult["images"] = { status: "completed", attempted: 0, updated: 0 };
   try {
-    await backfillMissingImages(20);
+    images = { status: "completed", ...(await backfillMissingImages(20)) };
   } catch (error) {
     console.error("Image backfill failed:", error);
+    images = { status: "failed", attempted: 0, updated: 0, error: error instanceof Error ? error.message : "Unknown image backfill error" };
   }
 
-  return { ingestion };
+  let attribution: RefreshResult["attribution"] = { status: "completed", attempted: 0, updated: 0 };
+  try {
+    attribution = { status: "completed", ...(await backfillMissingPublisherAttribution(100)) };
+  } catch (error) {
+    console.error("Publisher attribution backfill failed:", error);
+    attribution = { status: "failed", attempted: 0, updated: 0, error: error instanceof Error ? error.message : "Unknown attribution error" };
+  }
+
+  const completedAt = new Date();
+  const hasErrors = ingestion.some((run) => run.status === "failed") || enrichment.status === "failed" || images.status === "failed" || attribution.status === "failed";
+  return { status: hasErrors ? "completed_with_errors" : "completed", startedAt: startedAt.toISOString(), completedAt: completedAt.toISOString(), ingestion, enrichment, images, attribution };
 }
 
-let refreshPromise: Promise<{ ingestion: any[] }> | null = null;
+let refreshPromise: Promise<RefreshResult> | null = null;
 let lastAttemptTime = 0;
+
+export function refreshLiveNews() {
+  if (refreshPromise) return refreshPromise;
+  refreshPromise = performRefresh().finally(() => {
+    refreshPromise = null;
+  });
+  return refreshPromise;
+}
 
 /**
  * Checks if the last completed ingestion run is older than the threshold (default 3 hours).
@@ -85,13 +132,18 @@ export async function triggerAutoRefreshIfStale(staleThresholdHours = 3) {
 
     if (isStale) {
       console.log(`[Auto-Refresh] Ingestion is older than ${staleThresholdHours} hours. Refreshing in background...`);
-      refreshPromise = refreshLiveNews()
+      void refreshLiveNews()
         .catch((error) => {
           console.error("[Auto-Refresh Error]", error);
-          return { ingestion: [] };
-        })
-        .finally(() => {
-          refreshPromise = null;
+          return {
+            status: "completed_with_errors",
+            startedAt: new Date(now).toISOString(),
+            completedAt: new Date().toISOString(),
+            ingestion: [],
+            enrichment: { status: "failed", completed: 0, failed: 1, error: error instanceof Error ? error.message : "Unknown refresh error" },
+            images: { status: "failed", attempted: 0, updated: 0 },
+            attribution: { status: "failed", attempted: 0, updated: 0 },
+          } satisfies RefreshResult;
         });
     }
   } catch (error) {

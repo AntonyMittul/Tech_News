@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { canonicalizeUrl, clampLimit, decodeHtmlEntities, extractOgImage, fingerprintArticle, stripHtml } from "@/lib/ingestion/utils";
+import { canonicalizeUrl, clampLimit, decodeHtmlEntities, extractOgImage, fingerprintArticle, isValidImageUrl, publisherFromUrl, stripHtml } from "@/lib/ingestion/utils";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -34,5 +34,11 @@ describe("ingestion utilities", () => {
     await expect(extractOgImage("https://publisher.example/story")).resolves.toBe(
       "https://publisher.example/images/story.jpg",
     );
+  });
+
+  it("derives original publisher attribution from the canonical URL", () => {
+    expect(publisherFromUrl("https://www.example.com/technology/story")).toEqual({ name: "Example", url: "https://www.example.com" });
+    expect(isValidImageUrl("https://cdn.example.com/story.jpg")).toBe(true);
+    expect(isValidImageUrl("javascript:alert(1)")).toBe(false);
   });
 });

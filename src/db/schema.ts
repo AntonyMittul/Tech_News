@@ -85,6 +85,8 @@ export const articles = pgTable(
     slug: varchar("slug", { length: 220 }).notNull(),
     canonicalUrl: text("canonical_url").notNull(),
     author: varchar("author", { length: 160 }),
+    publisherName: varchar("publisher_name", { length: 180 }),
+    publisherUrl: text("publisher_url"),
     publishedAt: timestamp("published_at", { withTimezone: true }).notNull(),
     imageUrl: text("image_url"),
     description: text("description"),

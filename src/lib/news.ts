@@ -50,6 +50,8 @@ export async function getArticles(input: ArticleQuery = {}) {
       url: articles.canonicalUrl,
       sourceName: sources.name,
       sourceSlug: sources.slug,
+      publisherName: articles.publisherName,
+      publisherUrl: articles.publisherUrl,
       publishedAt: articles.publishedAt,
       imageUrl: articles.imageUrl,
       description: articles.description,
@@ -63,7 +65,7 @@ export async function getArticles(input: ArticleQuery = {}) {
     .leftJoin(articleSummaries, eq(articleSummaries.articleId, articles.id))
     .where(and(...filters))
     .orderBy(desc(articles.publishedAt))
-    .limit(candidateLimit)
+    .limit(candidateLimit + 1)
     .offset((page - 1) * limit);
 
   const visibleRows = rows
@@ -92,7 +94,7 @@ export async function getArticles(input: ArticleQuery = {}) {
         title: decodeHtmlEntities(article.title) ?? article.title,
         slug: article.slug,
         url: article.url,
-        sourceName: article.sourceName,
+        sourceName: article.publisherName ?? article.sourceName,
         sourceSlug: article.sourceSlug,
         publishedAt: article.publishedAt,
         imageUrl: article.imageUrl,
@@ -105,7 +107,7 @@ export async function getArticles(input: ArticleQuery = {}) {
     }),
     page,
     limit,
-    hasMore: rows.length >= candidateLimit || visibleRows.length === limit,
+    hasMore: rows.length > candidateLimit || visibleRows.length > limit,
   };
 }
 
@@ -117,6 +119,8 @@ export async function getLatestArticles(limit = 20) {
       url: articles.canonicalUrl,
       sourceName: sources.name,
       sourceUrl: sources.baseUrl,
+      publisherName: articles.publisherName,
+      publisherUrl: articles.publisherUrl,
       publishedAt: articles.publishedAt,
       author: articles.author,
       imageUrl: articles.imageUrl,
@@ -143,6 +147,8 @@ export async function getArticleBySlug(slug: string) {
       url: articles.canonicalUrl,
       sourceName: sources.name,
       sourceUrl: sources.baseUrl,
+      publisherName: articles.publisherName,
+      publisherUrl: articles.publisherUrl,
       publishedAt: articles.publishedAt,
       author: articles.author,
       imageUrl: articles.imageUrl,
@@ -209,6 +215,8 @@ export async function getArticleBySlug(slug: string) {
 
   return {
     ...article,
+    sourceName: article.publisherName ?? article.sourceName,
+    sourceUrl: article.publisherUrl ?? article.sourceUrl,
     title: decodeHtmlEntities(article.title) ?? article.title,
     description: decodeHtmlEntities(article.description),
     contentExcerpt: decodeHtmlEntities(article.contentExcerpt),

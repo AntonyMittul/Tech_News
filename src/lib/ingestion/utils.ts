@@ -39,6 +39,33 @@ export function canonicalizeUrl(value: string) {
   return url.toString();
 }
 
+export function publisherFromUrl(value: string) {
+  try {
+    const url = new URL(value);
+    const hostname = url.hostname.replace(/^www\./i, "");
+    const name = hostname
+      .split(".")
+      .filter(Boolean)
+      .slice(0, -1)
+      .join(" ")
+      .replace(/[-_]+/g, " ")
+      .replace(/\b\w/g, (character) => character.toUpperCase()) || hostname;
+    return { name, url: `${url.protocol}//${url.hostname}` };
+  } catch {
+    return undefined;
+  }
+}
+
+export function isValidImageUrl(value?: string | null) {
+  if (!value) return false;
+  try {
+    const url = new URL(value);
+    return (url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
 export function fingerprintArticle(title: string, url: string) {
   return createHash("sha256")
     .update(`${title.trim().toLowerCase()}|${canonicalizeUrl(url)}`)
@@ -101,12 +128,18 @@ export async function extractOgImage(url: string): Promise<string | undefined> {
     const ogMatch = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) 
                  || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
                  
-    if (ogMatch && ogMatch[1]) return new URL(ogMatch[1], url).toString();
+    if (ogMatch && ogMatch[1]) {
+      const imageUrl = new URL(ogMatch[1], url).toString();
+      if (isValidImageUrl(imageUrl)) return imageUrl;
+    }
     
     const twitterMatch = html.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i)
                       || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image["']/i);
                       
-    if (twitterMatch && twitterMatch[1]) return new URL(twitterMatch[1], url).toString();
+    if (twitterMatch && twitterMatch[1]) {
+      const imageUrl = new URL(twitterMatch[1], url).toString();
+      if (isValidImageUrl(imageUrl)) return imageUrl;
+    }
     
     return undefined;
   } catch (error) {

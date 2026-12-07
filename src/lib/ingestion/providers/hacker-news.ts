@@ -1,5 +1,5 @@
 import type { FetchArticlesInput, NewsProvider, NormalizedArticle } from "../types";
-import { clampLimit, fetchJson, parseDate, stripHtml, extractOgImage } from "../utils";
+import { clampLimit, fetchJson, parseDate, publisherFromUrl, stripHtml, extractOgImage } from "../utils";
 
 type HackerNewsItem = {
   id: number;
@@ -34,8 +34,8 @@ export const hackerNewsProvider: NewsProvider = {
     return validStories.map<NormalizedArticle>((item, index) => ({
       title: stripHtml(item.title) ?? "Untitled Hacker News story",
       url: item.url!,
-      sourceName: "Hacker News",
-      sourceUrl: "https://news.ycombinator.com",
+      sourceName: publisherFromUrl(item.url!)?.name ?? "Hacker News",
+      sourceUrl: publisherFromUrl(item.url!)?.url ?? "https://news.ycombinator.com",
       publishedAt: parseDate(item.time ? item.time * 1000 : undefined),
       author: item.by,
       imageUrl: ogImages[index], // Use the dynamically fetched OG image
