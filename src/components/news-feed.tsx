@@ -27,6 +27,7 @@ import {
   readPreference,
   writePreference,
 } from "@/lib/preferences";
+import { isCompleteSummary } from "@/lib/content-quality";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -225,8 +226,7 @@ function GridCard({
   isRead: boolean;
   onRead: (id: string) => void;
 }) {
-  const hasSummary =
-    article.summary && !article.summary.startsWith("Read the original source");
+  const hasSummary = isCompleteSummary(article.summary);
   const blurb = hasSummary ? article.summary : article.description;
 
   return (
@@ -323,8 +323,7 @@ function ListCard({
   isRead: boolean;
   onRead: (id: string) => void;
 }) {
-  const hasSummary =
-    article.summary && !article.summary.startsWith("Read the original source");
+  const hasSummary = isCompleteSummary(article.summary);
   const blurb = hasSummary ? article.summary : article.description;
 
   return (

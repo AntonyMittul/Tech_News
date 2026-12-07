@@ -21,6 +21,11 @@ export const metadata: Metadata = {
   },
   description:
     "A focused intelligence dashboard for technology and computer science news.",
+  icons: {
+    icon: "/favicon.png",
+    shortcut: "/favicon.png",
+    apple: "/favicon.png",
+  },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

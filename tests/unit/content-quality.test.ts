@@ -8,6 +8,7 @@ describe("content quality", () => {
     expect(isCompleteSummary(complete)).toBe(true);
     expect(isCompleteSummary(`${complete}...`)).toBe(false);
     expect(isCompleteSummary("Too short.")).toBe(false);
+    expect(isCompleteSummary("The provided source material does not contain enough information to generate a complete factual summary for this article and its technology readers.")).toBe(false);
   });
 
   it("selects the first complete summary fallback", () => {

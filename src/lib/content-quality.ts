@@ -2,6 +2,15 @@ export function isCompleteSummary(value?: string | null) {
   const text = value?.trim() ?? "";
   if (text.length < 100) return false;
   if (text.includes("...") || text.includes("…")) return false;
+  const rejectionMarkers = [
+    "provided source material",
+    "cannot be processed",
+    "cannot generate a factual summary",
+    "insufficient information to summarize",
+    "source material lacks",
+    "article has been rejected",
+  ];
+  if (rejectionMarkers.some((marker) => text.toLowerCase().includes(marker))) return false;
   return /[A-Za-z0-9\])"'.!?]$/.test(text);
 }
 
